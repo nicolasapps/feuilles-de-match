@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Feuilles de match</title>
+<link rel="icon" href="icone.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icone-180.png">
+<link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-title" content="Feuilles">
+<meta name="theme-color" content="#0b3350">
+<meta name="claude:search" content="Générateur de feuilles de match de poule à imprimer. On choisit le nombre de joueurs (3 à 8), l'arbitre de chaque match, le terrain, la classe, les points et la hauteur des lignes, puis on enregistre un PDF A4 rempli de feuilles à découper. Fond bleu, boutons jaunes, aperçu de la page. Autres noms : fiche de poule, tableau de tournoi, round robin.">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:#12486b;color:#fff;font:16px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif}
+.app{display:grid;grid-template-columns:330px minmax(0,1fr);min-height:100vh}
+.panel{background:#0b3350;padding:28px 24px;display:flex;flex-direction:column;gap:22px}
+h1{font-size:32px;line-height:1.05;margin:0}
+fieldset{border:0;margin:0;padding:0}
+legend,.lab{display:block;font-weight:600;margin-bottom:8px;padding:0}
+.seg{display:flex;gap:6px}
+.seg label{flex:1;position:relative;cursor:pointer}
+.seg input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.seg span{display:grid;place-items:center;height:46px;border-radius:8px;background:#1b5a83;font-weight:600;font-size:15px}
+.seg input:checked+span{background:#ffd23f;color:#0b3350}
+.seg input:focus-visible+span,.btn:focus-visible,.f:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.big span{font-size:21px;height:52px}
+.f{width:100%;height:46px;border:0;border-radius:8px;background:#fff;color:#111;font:inherit;padding:0 12px;color-scheme:light}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.three label{font-size:14px}
+.btn{display:grid;place-items:center;height:54px;border-radius:8px;background:#ffd23f;color:#0b3350;font-size:18px;font-weight:700;text-decoration:none}
+.btn:hover{background:#ffe07a}
+.btn.b{height:46px;margin-top:-12px;background:#1b5a83;color:#fff;font-size:16px}
+.tip{font-size:14px;margin:0;color:#cfe2ef}
+.view{padding:28px clamp(16px,3vw,44px)}
+.sum{margin:0 0 18px;font-size:18px}
+.sum b{font-size:30px;margin-right:4px}
+#pages{display:flex;flex-direction:column;gap:24px;align-items:center}
+
+.page{display:block;width:100%;height:auto;background:#fff;flex:none;font-family:Helvetica,Arial,sans-serif}
+.paper{display:none}
+
+@media(max-width:820px){.app{grid-template-columns:minmax(0,1fr)}}
+@page{size:A4 portrait;margin:0}
+@media print{
+  body{background:#fff}
+  .panel,.sum,.screen{display:none}
+  .app,.view,#pages{display:block;padding:0;margin:0;min-height:0}
+  .paper{display:block;width:100%;max-width:none!important;max-height:99vh;break-after:page;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .paper:last-child{break-after:auto}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <form class="panel" id="form">
+    <h1>Feuilles de match</h1>
+    <fieldset><legend>Nombre de joueurs</legend><div class="seg big" id="n"></div></fieldset>
+    <fieldset><legend>Arbitre de chaque match</legend><div class="seg" id="arb"></div></fieldset>
+    <fieldset><legend>Case terrain</legend><div class="seg" id="ter"></div></fieldset>
+    <label><span class="lab">Classe (facultatif)</span><input class="f" id="classe" maxlength="30" autocomplete="off" placeholder="Vide = ligne à compléter"></label>
+    <fieldset><legend>Hauteur des lignes</legend><div class="seg" id="h"></div></fieldset>
+    <fieldset><legend>Orientation de la page</legend><div class="seg" id="o"></div></fieldset>
+    <fieldset><legend>Points</legend><div class="three">
+      <label>Victoire<input class="f" id="v" type="number" min="0" max="99"></label>
+      <label>Nul<input class="f" id="d" type="number" min="0" max="99" placeholder="–"></label>
+      <label>Défaite<input class="f" id="p" type="number" min="0" max="99"></label>
+    </div></fieldset>
+    <label><span class="lab">Nombre de pages A4</span><input class="f" id="pg" type="number" min="1" max="30"></label>
+    <a class="btn" id="open" target="_blank" rel="noopener">Ouvrir le PDF à imprimer</a>
+    <a class="btn b" id="save">Enregistrer le PDF</a>
+    <p class="tip" id="msg" role="status" hidden></p>
+    <p class="tip">Imprimez le PDF en A4 portrait, à 100 % («&nbsp;taille réelle&nbsp;»), puis coupez sur les pointillés.</p>
+  </form>
+  <main class="view">
+    <p class="sum" id="sum" aria-live="polite"></p>
+    <div id="pages"></div>
+  </main>
+</div>
+<script>
+{
+const $ = id => document.getElementById(id);
+const MARGIN = 7, PAD_X = 6, FIXED_H = 16.6; // mm : marge page, marges bande, tout sauf les lignes joueurs
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ord = i => i === 1 ? '1er' : i + 'e';
+
+// Ordres des matchs : 3 et 4 joueurs = ceux des feuilles papier d'origine.
+const ORDERS = {
+  3: [[1,2],[2,3],[1,3]],
+  4: [[1,2],[3,4],[1,3],[2,4],[1,4],[2,3]],
+  5: [[1,2],[3,4],[1,5],[2,3],[4,5],[1,3],[2,5],[1,4],[3,5],[2,4]],
+};
+// Au-delà : personne ne joue deux matchs de suite, et on fait passer ceux qui attendent depuis le plus longtemps.
+function order(n) {
+  if (ORDERS[n]) return ORDERS[n];
+  const all = [];
+  for (let a = 1; a <= n; a++) for (let b = a + 1; b <= n; b++) all.push([a, b]);
+  const out = [], used = new Set();
+  const last = Array(n + 1).fill(-9);
+  const go = () => {
+    if (out.length === all.length) return true;
+    const t = out.length;
+    const c = all.map((m, i) => i).filter(i => !used.has(i) && all[i].every(j => last[j] < t - 1));
+    const wait = i => all[i].reduce((s, j) => s + Math.min(t - last[j], 9), 0);
+    c.sort((x, y) => wait(y) - wait(x) || x - y);
+    for (const i of c) {
+      const [a, b] = all[i], sa = last[a], sb = last[b];
+      used.add(i); out.push(all[i]); last[a] = last[b] = t;
+      if (go()) return true;
+      used.delete(i); out.pop(); last[a] = sa; last[b] = sb;
+    }
+    return false;
+  };
+  go();
+  return ORDERS[n] = out;
+}
+
+// Arbitre de chaque match : un joueur au repos, celui qui a le moins arbitré (puis depuis le plus longtemps).
+function referees(n) {
+  const nb = Array(n + 1).fill(0), last = Array(n + 1).fill(-1);
+  const ms = order(n);
+  const out = ms.map((m, t) => {
+    let r = 0;
+    for (let j = 1; j <= n; j++)
+      if (!m.includes(j) && (!r || nb[j] < nb[r] || (nb[j] === nb[r] && last[j] < last[r]))) r = j;
+    nb[r]++; last[r] = t;
+    return r;
+  });
+  // Rééquilibrage : jamais plus d'un arbitrage d'écart entre deux joueurs
+  for (let again = true; again;) {
+    again = false;
+    for (let j = 1; j <= n; j++) {
+      const t = out.findIndex((r, i) => nb[r] - nb[j] > 1 && !ms[i].includes(j));
+      if (t >= 0) { nb[out[t]]--; nb[j]++; out[t] = j; again = true; }
+    }
+  }
+  return out;
+}
+
+// Largeurs minimales (mm) des colonnes
+function mins(n) {
+  const score = n <= 4 ? 12.5 : n <= 6 ? 8.5 : n === 7 ? 7.5 : 6;
+  const pts = n <= 4 ? 12 : n <= 6 ? 9 : n === 7 ? 8 : 6;
+  return {name: 35, score, pts, total: 11, rank: 16};
+}
+function layout(n, rowH, land) {
+  const [pw, ph] = land ? [297, 210] : [210, 297];
+  const W = pw - 2 * MARGIN, H = ph - 2 * MARGIN - .5;
+  const m = mins(n), nb = n * (n - 1) / 2;
+  const need = m.name + nb * m.score + (n - 1) * m.pts + m.total + m.rank + 2 + PAD_X;
+  const cols = Math.floor(W / need), rows = Math.floor(H / (FIXED_H + n * rowH));
+  if (!cols || !rows) return null;
+  // La place restante agrandit les lignes et les colonnes
+  const w = W / cols, h = H / rows, extra = w - need;
+  const rh = (h - FIXED_H) / n;
+  const grow = extra * .55 / (nb * m.score + (n - 1) * m.pts + m.total + m.rank);
+  const s = {name: m.name + extra * .45};
+  for (const k of ['score', 'pts', 'total', 'rank']) s[k] = m[k] * (1 + grow);
+  return {land, pw, ph, cols, rows, w, h, rh, s, count: cols * rows};
+}
+
+// Une page = une liste de formes en mm, dessinée à l'identique à l'écran (SVG) et dans le PDF.
+// ['r', x, y, l, h, gris] ['l', x1, y1, x2, y2, épaisseur, pointillé] ['t', x, y, texte, taille pt, gras, ancre 0|.5|1, blanc]
+function shapes(n, L, cfg) {
+  const out = [], ms = order(n), s = L.s, dense = n > 4;
+  const refs = cfg.arb === 'oui' ? referees(n) : [];
+  const line = (...a) => out.push(['l', ...a]);
+  const text = (...a) => out.push(['t', ...a]);
+  const pt = (t, v) => v === '' ? '' : `${t} = ${+v} pt${+v > 1 ? 's' : ''}`;
+  const pts = [pt('Victoire', cfg.v), pt('Nul', cfg.d), pt('Défaite', cfg.p)].filter(Boolean).join('  |  ');
+  const HEAD = 7;
+  // ws : largeurs, heads : [ligne 1, ligne 2], grey(j, c) : case grisée
+  const table = (x, y, ws, heads, grey, names) => {
+    const W = ws.reduce((a, b) => a + b, 0), H = HEAD + n * L.rh;
+    out.push(['r', x, y, W, HEAD, .8]);
+    let cx = x;
+    ws.forEach((w, c) => {
+      for (let j = 1; j <= n; j++) if (grey(j, c)) {
+        const cy = y + HEAD + (j - 1) * L.rh;
+        out.push(['r', cx, cy, w, L.rh, .42]);
+        if (refs[c - 1] === j) { const z = w < 7 ? 6 : 7.8; text(cx + w / 2, cy + L.rh / 2 + z * .36 / K, 'Arb.', z, 1, .5, 1); }
+      }
+      const [a, b] = heads[c], mid = cx + w / 2;
+      if (names && !c) text(mid, y + 4.6, a, 9, 0, .5);
+      else if (b) { text(mid, y + 3.1, a, 7.3, 0, .5); text(mid, y + 5.8, b, dense ? 5.5 : 7.3, 1, .5); }
+      else text(mid, y + 4.4, a, 7.3, 0, .5);
+      if (c) line(cx, y, cx, y + H, names && c === 1 ? .6 : .25);
+      cx += w;
+    });
+    for (let j = 0; j < n; j++) line(x, y + HEAD + j * L.rh, x + W, y + HEAD + j * L.rh, .25);
+    const e = .3; // les bords épais se rejoignent dans les angles
+    line(x - e, y, x + W + e, y, .6); line(x - e, y + H, x + W + e, y + H, .6);
+    line(x, y, x, y + H, .6); line(x + W, y, x + W, y + H, .6);
+    return x + W;
+  };
+  for (let i = 0; i < L.count; i++) {
+    const x = MARGIN + (i % L.cols) * L.w, y = MARGIN + Math.floor(i / L.cols) * L.h;
+    let cx = x + 3;
+    if (cfg.ter !== 'non') {
+      text(cx, y + 5.6, 'Terrain :', 9, 1, 0);
+      const bx = cx + 14.5, by = y + 1.5, bw = 9, bh = 4.9;
+      line(bx, by, bx + bw, by, .3); line(bx, by + bh, bx + bw, by + bh, .3);
+      line(bx, by, bx, by + bh, .3); line(bx + bw, by, bx + bw, by + bh, .3);
+      if (cfg.ter === 'num') text(bx + bw / 2, y + 5.3, String(i + 1), 10.5, 1, .5);
+      cx = bx + bw + 3;
+    }
+    text(cx, y + 5.6, 'Classe :', 9, 1, 0);
+    const from = cx + 14, to = Math.min(from + 45, x + L.w - 7 - width(pts, 7.8, 1)), room = to - from - 2;
+    line(from, y + 6, to, y + 6, .3);
+    if (cfg.classe) text(from + 1, y + 5.4, cfg.classe, Math.min(9, 9 * room / width(cfg.classe, 9, 0)), 0, 0);
+    text(x + L.w - 3, y + 5.6, pts, 7.8, 1, 1);
+    const end = table(x + 3, y + 7.3, [s.name, ...ms.map(() => s.score)],
+      [['NOMS'], ...ms.map((_, k) => [ord(k + 1) + (dense ? '' : ' match'), 'score'])],
+      (j, c) => c > 0 && !ms[c - 1].includes(j), true);
+    const r = Array.from({length: n - 1}, (_, k) => k + 1);
+    table(end + 2, y + 7.3, [...r.map(() => s.pts), s.total, s.rank],
+      [...r.map(k => dense ? [ord(k), 'pts'] : [ord(k) + ' match']), ['total'], ['classement']], () => false, false);
+  }
+  const x2 = MARGIN + L.cols * L.w, y2 = MARGIN + L.rows * L.h;
+  for (let r = 1; r < L.rows; r++) line(MARGIN, MARGIN + r * L.h, x2, MARGIN + r * L.h, .25, 1);
+  for (let c = 1; c < L.cols; c++) line(MARGIN + c * L.w, MARGIN, MARGIN + c * L.w, y2, .25, 1);
+  return out;
+}
+
+// Largeurs des caractères Helvetica (normal, gras), codes 32 à 126
+const GLYPHS = ['278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584',
+  '278 333 474 556 556 889 722 238 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 333 333 584 584 584 611 975 722 722 722 722 667 611 778 722 278 556 722 611 833 722 778 667 778 722 667 611 722 667 944 667 667 611 333 278 333 584 556 333 556 611 556 611 556 333 611 611 278 278 556 278 889 611 611 611 611 389 556 333 611 556 778 556 556 500 389 280 389 584'].map(t => t.split(' ').map(Number));
+const K = 72 / 25.4; // points par mm
+function width(t, size, bold) {
+  let w = 0;
+  for (const c of t) w += GLYPHS[bold ? 1 : 0][c.normalize('NFD').charCodeAt(0) - 32] || 556;
+  return w * size / 1000 / K;
+}
+
+function svg(list, L) {
+  const f = v => +v.toFixed(3), g = v => `rgb(${Array(3).fill(Math.round(v * 255))})`;
+  const body = list.map(a => a[0] === 'r' ? `<rect x="${f(a[1])}" y="${f(a[2])}" width="${f(a[3])}" height="${f(a[4])}" fill="${g(a[5])}"/>`
+    : a[0] === 'l' ? `<path d="M${f(a[1])} ${f(a[2])}L${f(a[3])} ${f(a[4])}" stroke="${a[6] ? '#777' : '#000'}" stroke-width="${a[5]}"${a[6] ? ' stroke-dasharray="1.2 1"' : ''}/>`
+    : `<text x="${f(a[1])}" y="${f(a[2])}" font-size="${f(a[4] / K)}"${a[5] ? ' font-weight="700"' : ''} text-anchor="${['start', 'middle', 'end'][a[6] * 2]}"${a[7] ? ' fill="#fff"' : ''}>${esc(a[3])}</text>`).join('');
+  const view = (cls, w, h, inner) => `<svg class="page ${cls}" style="max-width:${w}mm" viewBox="0 0 ${w} ${h}" role="img" aria-label="Page A4">${inner}</svg>`;
+  return view('screen', L.pw, L.ph, body)
+    + view('paper', 210, 297, L.land ? `<g transform="matrix(0 -1 1 0 0 297)">${body}</g>` : body);
+}
+
+// PDF toujours en A4 portrait : si la mise en page est en paysage, c'est le contenu qui est tourné.
+function pdf(list, L, pages) {
+  const f = v => (v * K).toFixed(2), Y = y => f(L.ph - y);
+  const str = t => '(' + t.replace(/[‘’]/g, "'").replace(/[^\x20-\x7e\xa0-\xff]/g, '?').replace(/[\\()]/g, '\\$&') + ')';
+  const c = [L.land ? `0 1 -1 0 ${f(210)} 0 cm` : ''];
+  for (const a of list) {
+    if (a[0] === 'r') c.push(`${a[5]} g ${f(a[1])} ${Y(a[2] + a[4])} ${f(a[3])} ${f(a[4])} re f`);
+    else if (a[0] === 'l') c.push(`${a[6] ? '.47 G [3.4 2.8] 0 d' : '0 G [] 0 d'} ${f(a[5])} w ${f(a[1])} ${Y(a[2])} m ${f(a[3])} ${Y(a[4])} l S`);
+    else c.push(`BT ${a[7] ? 1 : 0} g /F${a[5] ? 2 : 1} ${a[4].toFixed(2)} Tf ${f(a[1] - a[6] * width(a[3], a[4], a[5]))} ${Y(a[2])} Td ${str(a[3])} Tj ET`);
+  }
+  const stream = c.join('\n');
+  const font = b => `<</Type/Font/Subtype/Type1/BaseFont/Helvetica${b}/Encoding/WinAnsiEncoding>>`;
+  const objs = ['<</Type/Catalog/Pages 2 0 R/ViewerPreferences<</PrintScaling/None>>>>',
+    `<</Type/Pages/Count ${pages}/Kids[${Array.from({length: pages}, (_, i) => `${i + 6} 0 R`).join(' ')}]>>`,
+    font(''), font('-Bold'), `<</Length ${stream.length}>>\nstream\n${stream}\nendstream`];
+  for (let i = 0; i < pages; i++) objs.push(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${f(210)} ${f(297)}]/Resources<</Font<</F1 3 0 R/F2 4 0 R>>>>/Contents 5 0 R>>`);
+  let o = '%PDF-1.4\n';
+  const at = objs.map((b, i) => { const p = o.length; o += `${i + 1} 0 obj\n${b}\nendobj\n`; return p; });
+  const x = o.length;
+  o += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map(p => String(p).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`;
+  return Uint8Array.from(o, ch => ch.charCodeAt(0));
+}
+
+const DEF = {n: '4', arb: 'oui', ter: 'vide', h: '5', o: 'auto', classe: '', v: '3', d: '', p: '1', pg: '1'};
+let cfg = {...DEF};
+try { cfg = {...DEF, ...JSON.parse(localStorage.getItem('feuilles') || '{}')}; } catch {}
+const qn = new URLSearchParams(location.search).get('n');
+if (/^[3-8]$/.test(qn)) cfg.n = qn;
+
+const seg = (id, opts) => $(id).innerHTML = opts.map(([v, t]) =>
+  `<label><input type="radio" id="${id}-${v}" name="${id}" value="${v}"${cfg[id] === v ? ' checked' : ''}><span>${t}</span></label>`).join('');
+seg('n', [3, 4, 5, 6, 7, 8].map(x => [String(x), x]));
+seg('arb', [['oui', 'Affiché'], ['non', 'Sans']]);
+seg('ter', [['vide', 'À remplir'], ['num', '1, 2, 3…'], ['non', 'Sans']]);
+seg('h', [['5', 'Compact'], ['6.5', 'Normal'], ['8.5', 'Grand']]);
+seg('o', [['auto', 'Auto'], ['p', 'Portrait'], ['l', 'Paysage']]);
+for (const k of ['classe', 'v', 'd', 'p', 'pg']) $(k).value = cfg[k];
+
+let url, blob;
+function draw() {
+  const n = +cfg.n, rowH = +cfg.h;
+  const P = layout(n, rowH, false), Q = layout(n, rowH, true);
+  let L = cfg.o === 'p' ? P : cfg.o === 'l' ? Q : !P ? Q : !Q ? P : Q.count > P.count ? Q : P;
+  const forced = !L;
+  L = L || Q;
+  const pages = Math.min(30, Math.max(1, Math.floor(+cfg.pg) || 1));
+  const list = shapes(n, L, cfg);
+  $('pages').innerHTML = svg(list, L).repeat(pages);
+  const old = url;
+  url = URL.createObjectURL(blob = new Blob([pdf(list, L, pages)], {type: 'application/pdf'}));
+  $('open').href = $('save').href = url;
+  $('save').download = `feuilles-de-match-${n}-joueurs.pdf`;
+  if (old) setTimeout(() => URL.revokeObjectURL(old), 60000);
+  $('sum').innerHTML = `<b>${L.count}</b> feuille${L.count > 1 ? 's' : ''} de ${n} joueurs par page A4 ${L.land ? 'paysage' : 'portrait'}`
+    + (pages > 1 ? `, soit ${L.count * pages} au total` : '')
+    + (forced ? '. Trop de matchs pour le portrait : passage en paysage.' : '');
+}
+$('form').addEventListener('input', e => {
+  cfg[e.target.name || e.target.id] = e.target.value;
+  try { localStorage.setItem('feuilles', JSON.stringify(cfg)); } catch {}
+  draw();
+});
+$('form').addEventListener('submit', e => e.preventDefault());
+
+// Enregistrer : service de la page en ligne, sinon menu de partage du téléphone, sinon téléchargement classique.
+const say = t => { $('msg').hidden = !t; $('msg').textContent = t; };
+let online = null;
+if (window.claude?.use) {
+  $('open').hidden = true;
+  $('save').className = 'btn';
+  window.claude.use('downloads').then(d => {
+    online = d;
+    if (!d) say("L'enregistrement n'est pas disponible dans cette vue. Ouvrez la page dans l'application Claude ou sur claude.ai, en étant connecté.");
+  });
+}
+$('save').addEventListener('click', async e => {
+  const filename = $('save').download;
+  if (window.claude?.use) {
+    e.preventDefault();
+    if (!online) return say("L'enregistrement se prépare, réessayez dans un instant.");
+    try { say(''); await online.save({filename, data: blob}); }
+    catch (x) { say(/unavailable|disabled|removed|granted/.test(x.code) ? "Cette application ne permet pas d'enregistrer. Ouvrez la page dans le navigateur, sur claude.ai." : "Le PDF n'a pas été enregistré. Touchez de nouveau le bouton et acceptez l'enregistrement."); }
+    return;
+  }
+  if (!matchMedia('(pointer:coarse)').matches || !navigator.canShare) return;
+  const files = [new File([blob], filename, {type: 'application/pdf'})];
+  if (!navigator.canShare({files})) return;
+  e.preventDefault();
+  try { await navigator.share({files}); }
+  catch (x) { if (x.name !== 'AbortError') window.open(url, '_blank'); }
+});
+draw();
+}
+</script>
+</body>
+</html>
